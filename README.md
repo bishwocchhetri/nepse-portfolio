@@ -8,6 +8,14 @@ fees, and walk-forward backtests with quarterly rebalancing and costs.
 **Educational tool only - this is not investment advice.** Past NEPSE prices
 do not predict future returns.
 
+## Live
+
+- App (Render): https://nepse-portfolio-lab.onrender.com
+- Landing page (Vercel): https://nepse-portfolio-landing-g9gba0jfn-bishwo.vercel.app
+- Code (GitHub): https://github.com/bishwocchhetri/nepse-portfolio
+
+The Render free plan sleeps when idle - the first visit can take ~30-60 s to wake.
+
 ## Quick start
 
 ```bash
