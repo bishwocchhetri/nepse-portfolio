@@ -65,6 +65,13 @@ Rules: no invented prices on non-trading days; returns are computed on each
 symbol's own trading calendar; one corporate event adjusts a series at most
 once.
 
+## Single-stock analysis
+
+The app has two modes. **Single stock** analyses one scrip on whatever history
+the window holds - no 250-day rule, no multi-stock requirement - with KPIs
+(annual return, volatility, Sharpe, max drawdown, VaR 95%), candlestick,
+cumulative return, drawdown and return distribution charts, plus CSV download.
+
 ## Optimisation
 
 - Covariance: **Ledoit-Wolf shrinkage** toward a constant-correlation target.
@@ -73,9 +80,10 @@ once.
 - Efficient frontier by minimising variance over a sweep of target returns.
 - Purchase plan: whole shares, brokerage, SEBON fee and DP charge editable;
   leftover cash is reported, never force-invested.
-- Stocks with fewer than **250 trading days** inside the selected window are
-  excluded, with the reason shown. Stocks trading on far fewer days than the
-  rest trigger a low-liquidity warning.
+- Stocks with fewer than the **minimum trading days** (editable, default 250)
+  inside the selected window are excluded from portfolio optimisation, with
+  the reason shown. Stocks trading on far fewer days than the rest trigger
+  a low-liquidity warning.
 
 ## Backtest
 

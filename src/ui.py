@@ -1,6 +1,7 @@
 """Streamlit UI for the NEPSE portfolio lab.
 
 All widgets, charts and tables live here; app.py is the thin entry point.
+Two modes: single-stock analysis and portfolio optimisation.
 Charts use st.echarts_chart (native ECharts in Streamlit >= 1.57).
 """
 from __future__ import annotations
@@ -131,6 +132,37 @@ def corr_option(corr: pd.DataFrame) -> dict:
     }
 
 
+def candle_option(df: pd.DataFrame) -> dict:
+    d = df.sort_values("published_date")[["published_date", "open", "high",
+                                          "low", "close"]].copy()
+    d["published_date"] = d["published_date"].dt.strftime("%Y-%m-%d")
+    return {
+        "tooltip": {"trigger": "axis"},
+        "dataset": {"source": d},
+        "xAxis": {"type": "category"},
+        "yAxis": {"type": "value", "scale": True},
+        "series": [{
+            "type": "candlestick", "name": "OHLC",
+            "encode": {"x": "published_date",
+                       "y": ["open", "close", "low", "high"]},
+        }],
+    }
+
+
+def histogram_option(returns: pd.Series, bins: int = 40) -> dict:
+    counts, edges = np.histogram(returns.dropna(), bins=bins)
+    labels = [f"{e:.1%}" for e in edges[:-1]]
+    df = pd.DataFrame({"daily return": labels, "days": counts})
+    return {
+        "tooltip": {},
+        "dataset": {"source": df},
+        "xAxis": {"type": "category"},
+        "yAxis": {"type": "value", "name": "days"},
+        "series": [{"type": "bar",
+                    "encode": {"x": "daily return", "y": "days"}}],
+    }
+
+
 # --------------------------------------------------------------------------
 # small utilities
 # --------------------------------------------------------------------------
@@ -158,20 +190,102 @@ def drawdowns(curves: pd.DataFrame) -> pd.DataFrame:
     return curves / curves.cummax() - 1
 
 
-# --------------------------------------------------------------------------
-# main page
-# --------------------------------------------------------------------------
-def render() -> None:
-    prices = load_prices()
-    drops, invalid = load_reports()
-    all_symbols = sorted(prices["symbol"].unique())
-    min_date = prices["published_date"].min().date()
-    max_date = prices["published_date"].max().date()
+def _date_window(prices: pd.DataFrame, min_date, max_date, key: str,
+                 default_start: str = "2023-01-01"):
+    date_range = st.date_input(
+        "Date range", value=(pd.Timestamp(default_start).date(), max_date),
+        min_value=min_date, max_value=max_date, key=key)
+    if not (isinstance(date_range, tuple) and len(date_range) == 2):
+        st.info("Choose a start and end date.")
+        return None
+    return tuple(pd.Timestamp(d) for d in date_range)
 
-    st.title("NEPSE portfolio lab", anchor=False)
+
+# --------------------------------------------------------------------------
+# single stock analysis
+# --------------------------------------------------------------------------
+def single_view(prices: pd.DataFrame, all_symbols: list[str], min_date, max_date) -> None:
+    with st.sidebar:
+        st.header("Inputs", divider=True)
+        sym = st.selectbox("Stock", all_symbols, key="single_sym")
+        bounds = _date_window(prices, min_date, max_date, key="single_dates")
+        rf = st.number_input("Risk-free rate (% p.a.)", min_value=0.0, value=6.0,
+                             step=0.5, key="single_rf") / 100
+    if bounds is None:
+        st.stop()
+    start, end = bounds
+
+    df = prices[(prices["symbol"] == sym) &
+                (prices["published_date"] >= start) &
+                (prices["published_date"] <= end)].sort_values("published_date")
+    # No 250-day rule here: whatever history exists in the window is used.
+    if len(df) < 10:
+        st.error(f"Only {len(df)} trading day(s) for {sym} in this window. "
+                 "Widen the date range - every available day is used, no "
+                 "minimum is required for single-stock analysis.")
+        st.stop()
+
+    close = df.set_index("published_date")["close_adj"]
+    rets = close.pct_change().dropna()
+    n = len(rets)
+    ann_ret = (close.iloc[-1] / close.iloc[0]) ** (O.TRADING_DAYS / n) - 1
+    ann_vol = rets.std() * np.sqrt(O.TRADING_DAYS)
+    sharpe = (ann_ret - rf) / ann_vol if ann_vol > 0 else np.nan
+    dd = close / close.cummax() - 1
+    var95 = rets.quantile(0.05)
+
+    with st.container(horizontal=True):
+        st.metric(f"{sym} last close", f"NPR {close.iloc[-1]:,.2f}", border=True)
+        st.metric("Annual return", fmt_pct(ann_ret), border=True)
+        st.metric("Annual volatility", fmt_pct(ann_vol), border=True)
+        st.metric("Sharpe", f"{sharpe:.2f}", border=True)
+        st.metric("Max drawdown", fmt_pct(dd.min()), border=True)
+        st.metric("VaR 95% (1 day)", fmt_pct(var95), border=True,
+                  help="Historical 5th percentile of daily returns.")
+    st.caption(f"{len(df):,} trading days in the window "
+               f"({df['published_date'].min():%Y-%m-%d} to "
+               f"{df['published_date'].max():%Y-%m-%d}). No minimum trading-day "
+               "rule applies to single-stock analysis.")
+
+    c1, c2 = st.columns(2, gap="medium")
+    with c1.card("Price candles (unadjusted)", icon=":material/candlestick_chart:",
+                 caption="Raw OHLC - corporate actions not adjusted here"):
+        st.echarts_chart(candle_option(df), height=320,
+                         alt=f"Daily open, high, low, close candles for {sym}")
+    with c2.card("Cumulative return (adjusted)", icon=":material/trending_up:",
+                 caption="close_adj, back-adjusted for confirmed actions"):
+        cum = (close / close.iloc[0]).rename("growth").rename_axis("date").reset_index()
+        st.echarts_chart(multi_line_option(cum, y_name="Growth of NPR 1"),
+                         height=320,
+                         alt=f"Cumulative adjusted return of {sym} over the window")
+
+    c3, c4 = st.columns(2, gap="medium")
+    with c3.card("Drawdown", icon=":material/trending_down:"):
+        dd_df = dd.rename("drawdown").rename_axis("date").reset_index()
+        st.echarts_chart(drawdown_option(dd_df), height=260,
+                         alt=f"Drawdown from peak for {sym}")
+    with c4.card("Daily return distribution", icon=":material/bar_chart:"):
+        st.echarts_chart(histogram_option(rets), height=260,
+                         alt=f"Histogram of daily returns for {sym}")
+
+    with st.expander(f"All rows for {sym} ({len(df):,})", icon=":material/table:"):
+        st.dataframe(df[["published_date", "open", "high", "low", "close",
+                         "close_adj", "traded_quantity", "traded_amount"]],
+                     hide_index=True, alt=f"Trading history of {sym}")
+    st.download_button(
+        f"Download {sym} history (CSV)", icon=":material/download:",
+        data=df.to_csv(index=False).encode(), file_name=f"{sym}_2020_2026.csv",
+        mime="text/csv", key="single_download")
+
+    st.divider()
     st.caption(DISCLAIMER)
 
-    # ---------------- sidebar inputs ----------------
+
+# --------------------------------------------------------------------------
+# portfolio optimisation
+# --------------------------------------------------------------------------
+def portfolio_view(prices: pd.DataFrame, drops: pd.DataFrame, invalid: pd.DataFrame,
+                   all_symbols: list[str], min_date, max_date) -> None:
     with st.sidebar:
         st.header("Inputs", divider=True)
         default_syms = (prices.groupby("symbol").size().sort_values(ascending=False)
@@ -179,12 +293,16 @@ def render() -> None:
         selected = st.multiselect(
             "Stocks (3-15)", all_symbols, default=default_syms,
             max_selections=15, help="Pick between 3 and 15 NEPSE symbols.")
-        date_range = st.date_input(
-            "Date range", value=(pd.Timestamp("2023-01-01").date(), max_date),
-            min_value=min_date, max_value=max_date)
+        bounds = _date_window(prices, min_date, max_date, key="pf_dates")
         amount = st.number_input("Investment amount (NPR)", min_value=1_000.0,
                                  value=100_000.0, step=10_000.0)
         max_w_pct = st.slider("Maximum weight per stock (%)", 5, 100, 25, step=5)
+        min_days = st.number_input(
+            "Minimum trading days in window", min_value=0, max_value=2_000,
+            value=250, step=50,
+            help="Stocks with fewer days are excluded from optimisation. "
+                 "Lower it to include older/thinner scrips - the trade-off is "
+                 "noisier estimates.")
 
         st.subheader("Market and fees")
         rf = st.number_input("Risk-free rate (% p.a.)", min_value=0.0, value=6.0,
@@ -200,36 +318,36 @@ def render() -> None:
             help="Brokerage + SEBON + DP + tax, charged on turnover at each "
                  "quarterly rebalance.")
 
-    # ---------------- validation ----------------
     if not (3 <= len(selected) <= 15):
-        st.info("Select between 3 and 15 stocks in the sidebar to start.")
+        st.info("Select between 3 and 15 stocks in the sidebar to start. "
+                "For a single stock, switch to 'Single stock' mode.")
         st.stop()
-    if not (isinstance(date_range, tuple) and len(date_range) == 2):
-        st.info("Choose a start and end date.")
+    if bounds is None:
         st.stop()
-
-    start, end = (pd.Timestamp(d) for d in date_range)
+    start, end = bounds
     max_weight = max_w_pct / 100
 
     window = prices[(prices["symbol"].isin(selected)) &
                     (prices["published_date"] >= start) &
                     (prices["published_date"] <= end)]
 
-    # liquidity rule: at least 250 trading days inside the window
     counts = window.groupby("symbol").size()
-    short = counts[counts < O.TRADING_DAYS]
-    kept = counts[counts >= O.TRADING_DAYS].index.tolist()
+    short = counts[counts < min_days]
+    kept = counts[counts >= min_days].index.tolist()
     if len(short):
-        with st.expander(f"{len(short)} stock(s) excluded: fewer than 250 "
-                         f"trading days in the selected window", icon=":material/filter_alt:"):
-            st.caption("A stock needs at least 250 trading days inside the window "
-                       "for a meaningful covariance and return estimate. "
-                       "Widen the date range or drop these symbols:")
+        with st.expander(f"{len(short)} stock(s) excluded: fewer than "
+                         f"{min_days} trading days in the selected window",
+                         icon=":material/filter_alt:"):
+            st.caption("These need at least the minimum number of trading days "
+                       "inside the window for a meaningful covariance and "
+                       "return estimate. Widen the date range, lower the "
+                       "minimum, or drop them:")
             st.dataframe(short.rename("trading days").to_frame(),
                          alt="Excluded stocks and their trading-day counts")
     if len(kept) < 2:
-        st.error("Fewer than 2 stocks remain after the liquidity filter. "
-                 "Select a longer date range or more liquid stocks.")
+        st.error(f"Fewer than 2 stocks remain after the {min_days}-day filter. "
+                 "Lower the minimum trading days, widen the date range, or "
+                 "select more liquid stocks.")
         st.stop()
 
     mat = D.price_matrix(window, kept, column="close_adj")
@@ -237,8 +355,10 @@ def render() -> None:
     aligned, per_symbol = O.complete_case_returns(rets, min_days=60)
     if aligned.shape[0] < 60 or aligned.shape[1] < 2:
         st.error("Too few common trading days across the selected stocks "
-                 f"({aligned.shape[0]}). Try stocks that trade on similar days or "
-                 "a different date range.")
+                 f"({aligned.shape[0]}). These stocks trade on different days - "
+                 "drop the thinnest ones and retry.")
+        st.dataframe(per_symbol.rename(columns={"obs": "nonzero returns"}),
+                     alt="Observations per stock")
         st.stop()
 
     thin = per_symbol[(per_symbol["used"]) &
@@ -263,7 +383,6 @@ def render() -> None:
     stats = {name: O.portfolio_stats(w.to_numpy(), mu, cov, rf)
              for name, w in weights.items()}
 
-    # ---------------- KPI row ----------------
     with st.container(horizontal=True):
         st.metric("Stocks optimised", str(n), border=True)
         st.metric("Common trading days", f"{aligned.shape[0]:,}", border=True)
@@ -274,7 +393,6 @@ def render() -> None:
     tab_opt, tab_charts, tab_bt, tab_dq = st.tabs(
         ["Optimise", "Charts", "Backtest", "Data quality"])
 
-    # ---------------- optimise tab ----------------
     with tab_opt:
         st.subheader("Portfolio comparison", divider=True)
         cmp = pd.DataFrame([
@@ -300,10 +418,8 @@ def render() -> None:
                                sebon_pct=sebon, dp_charge=dp_charge)
         c1, c2 = st.columns([3, 2], gap="medium")
         with c1:
-            display = plan.assign(
-                invested=plan["shares"] * plan["price"])
             st.dataframe(
-                display, hide_index=True,
+                plan, hide_index=True,
                 column_config={
                     "symbol": st.column_config.TextColumn("Symbol", pinned=True),
                     "weight": st.column_config.NumberColumn("Target weight", format=PERCENT),
@@ -320,7 +436,6 @@ def render() -> None:
             st.caption(f"Assumes {brokerage}% brokerage, {sebon}% SEBON and "
                        f"NPR {dp_charge:.0f} DP charge. Whole shares only.")
 
-    # ---------------- charts tab ----------------
     with tab_charts:
         frontier = O.efficient_frontier(mu, cov, n_points=25, max_weight=max_weight)
         points = {name: (s["vol"], s["ret"]) for name, s in stats.items()}
@@ -344,17 +459,14 @@ def render() -> None:
                              alt="Heatmap of pairwise correlations between the selected stocks")
 
         curves = portfolio_curves(aligned, weights)
-        curve_df = curves.reset_index()
         with st.card("Cumulative return", icon=":material/trending_up:",
                      caption="Static weights, daily rebalanced, no costs"):
-            st.echarts_chart(multi_line_option(curve_df, y_name="Growth of NPR 1"),
+            st.echarts_chart(multi_line_option(curves.reset_index(), y_name="Growth of NPR 1"),
                              alt="Cumulative portfolio growth for the three weighting schemes")
-        dd_df = drawdowns(curves).reset_index()
         with st.card("Drawdown", icon=":material/trending_down:"):
-            st.echarts_chart(drawdown_option(dd_df),
+            st.echarts_chart(drawdown_option(drawdowns(curves).reset_index()),
                              alt="Drawdown from the running peak for the three weighting schemes")
 
-    # ---------------- backtest tab ----------------
     with tab_bt:
         st.subheader("Walk-forward backtest", divider=True)
         st.caption("Weights are chosen on past data only, rebalanced quarterly, "
@@ -408,7 +520,6 @@ def render() -> None:
                            "Symbols that stopped trading keep their last price "
                            "in historical tests.")
 
-    # ---------------- data quality tab ----------------
     with tab_dq:
         st.subheader("Data quality report", divider=True)
         n_conf = int((drops["status"] == "confirmed").sum())
@@ -450,3 +561,29 @@ def render() -> None:
 
     st.divider()
     st.caption(DISCLAIMER)
+
+
+# --------------------------------------------------------------------------
+# main page
+# --------------------------------------------------------------------------
+def render() -> None:
+    prices = load_prices()
+    drops, invalid = load_reports()
+    all_symbols = sorted(prices["symbol"].unique())
+    min_date = prices["published_date"].min().date()
+    max_date = prices["published_date"].max().date()
+
+    st.title("NEPSE portfolio lab", anchor=False)
+    st.caption(DISCLAIMER)
+
+    with st.sidebar:
+        mode = st.segmented_control(
+            "Mode", ["Single stock", "Portfolio"], default="Portfolio",
+            required=True, key="mode",
+            help="Single stock: full analysis of one scrip, no minimum "
+                 "trading days. Portfolio: optimise 3-15 stocks together.")
+
+    if mode == "Single stock":
+        single_view(prices, all_symbols, min_date, max_date)
+    else:
+        portfolio_view(prices, drops, invalid, all_symbols, min_date, max_date)
