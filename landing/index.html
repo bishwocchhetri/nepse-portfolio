@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NEPSE Portfolio Lab</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      background: #0b1220; color: #e6edf7;
+    }
+    main { max-width: 40rem; padding: 2rem; }
+    h1 { font-size: 2.2rem; margin: 0 0 .5rem; }
+    .tag { color: #9fb3cc; margin: 0 0 1.5rem; }
+    ul { line-height: 1.7; padding-left: 1.2rem; }
+    .warn {
+      border: 1px solid #5b4a12; background: #231d08; color: #ffd77a;
+      border-radius: .6rem; padding: .8rem 1rem; margin: 1.5rem 0; font-size: .9rem;
+    }
+    a.cta {
+      display: inline-block; background: #1f6feb; color: #fff; text-decoration: none;
+      padding: .7rem 1.2rem; border-radius: .5rem; font-weight: 600;
+    }
+    a.cta:hover { background: #2f7ff9; }
+    footer { color: #6b7f99; font-size: .85rem; margin-top: 2rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>NEPSE Portfolio Lab</h1>
+    <p class="tag">Portfolio optimisation for Nepal Stock Exchange stocks, built with Streamlit.</p>
+    <ul>
+      <li>Cleaned NEPSE price history (2020&ndash;2026), corporate-action adjusted where confirmed</li>
+      <li>Minimum volatility, maximum Sharpe and equal-weight portfolios</li>
+      <li>Ledoit-Wolf shrinkage covariance, efficient frontier, correlation heatmap</li>
+      <li>Whole-share purchase plans with Nepali brokerage, SEBON and DP charges</li>
+      <li>Walk-forward backtests with quarterly rebalancing and costs</li>
+    </ul>
+    <p><a class="cta" href="https://nepse-portfolio-lab.onrender.com">Open the live app</a></p>
+    <div class="warn">
+      Educational tool only &mdash; nothing here is investment advice. Past NEPSE
+      prices do not predict future returns.
+    </div>
+    <footer>Streamlit app hosted on Render &middot; this page on Vercel &middot; data: NEPSE via open mirrors</footer>
+  </main>
+</body>
+</html>
