@@ -1,0 +1,37 @@
+name: update-data
+
+on:
+  schedule:
+    # 13:30 UTC = 19:15 NPT, Sunday-Thursday (NEPSE trading days).
+    # The upstream mirror updates around 12:00 UTC.
+    - cron: "30 13 * * 0-4"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Refresh data
+        run: python scripts/update_prices.py
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Commit and push if changed
+        run: |
+          git config user.name "nepse-data-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then
+            echo "no data changes"
+          else
+            git commit -m "Daily NEPSE data update $(date -u +%F)"
+            git push
+          fi

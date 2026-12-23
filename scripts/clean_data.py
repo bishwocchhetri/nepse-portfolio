@@ -11,7 +11,7 @@ import data as D  # noqa: E402
 
 DATA = ROOT / "data"
 
-prices = D.load_prices(DATA / "nepse_companies_clean_2020_2026.csv")
+prices = D.load_prices(DATA / "nepse_companies_clean.csv")
 dividends = D.load_dividends(DATA / "sharesansar_dividends.csv")
 rights = D.load_rights(DATA / "right_share_history.csv")
 

@@ -43,21 +43,25 @@ tests/                 pytest suite for data, optim and backtest
 
 ## Data pipeline
 
-Input: `data/nepse_companies_clean_2020_2026.csv` - 319,004 rows, 314 listed
-companies, 2020-01-01 to 2026-12-23, from the open
+Input: `data/nepse_companies_clean.csv` - 319k rows, 327 listed companies,
+2020-01-01 to the latest session, from the open
 [binayabaral/nepal-market-data](https://github.com/binayabaral/nepal-market-data)
-mirror of NEPSE end-of-day data.
+mirror of NEPSE end-of-day data. It refreshes daily: the `update-data`
+GitHub Action runs `scripts/update_prices.py` every trading day, which
+rebuilds the panel, fetches dividends for recently-dropping symbols, re-runs
+the cleaning pipeline and commits the result (Render redeploys on push).
 
 `scripts/clean_data.py` produces:
 
 - `data/invalid_ohlc_rows.csv` - 238 rows with high < low, open/close outside
   the day's range, or zero prices (2 rows). Returns use **close only**, so these
   rows stay in the panel but are listed for transparency.
-- `data/drops_report.csv` - 163 one-day falls below -15% across 110 symbols,
-  matched against dividend records (ShareSansar, with book-closure dates) and
-  right-share records within a +/-10-day window around the ex-date.
-  **144 confirmed** (observed drop close to the theoretical ex-price drop) and
-  **back-adjusted**; **19 unexplained** and left unadjusted, listed in the app.
+- `data/drops_report.csv` - every one-day fall below -15%, matched against
+  dividend records (ShareSansar, with book-closure dates) and right-share
+  records within a +/-10-day window around the ex-date. Drops whose observed
+  fall is close to the theoretical ex-price drop are **confirmed** and
+  **back-adjusted**; the rest stay **unexplained**, unadjusted, and are listed
+  in the app's Data quality tab (counts change as data refreshes).
 - `data/clean_prices.csv` - the panel plus `close_adj` (back-adjusted close,
   original `close` untouched).
 
